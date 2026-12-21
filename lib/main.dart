@@ -698,14 +698,27 @@ class MoreScreen extends StatelessWidget {
                 const SizedBox(height: 16),
                 ...store.connectors.keys.map((k) => Padding(
                       padding: const EdgeInsets.only(bottom: 16),
-                      child: TextField(
+                      child: TextFormField(
+                        initialValue: store.connectors[k],
                         obscureText: true,
                         style: const TextStyle(fontSize: 22, color: Colors.white),
                         decoration: InputDecoration(
-                            labelText: k, hintText: 'الصق المفتاح هنا'),
-                        onSubmitted: (v) {
-                          store.connectors[k] = v;
+                            labelText: k,
+                            hintText: 'الصق المفتاح هنا',
+                            suffixIcon: (store.connectors[k] ?? '').isNotEmpty
+                                ? const Icon(Icons.check_circle, color: Colors.greenAccent)
+                                : null,
+                            helperText: (store.connectors[k] ?? '').isNotEmpty
+                                ? 'محفوظ ✅'
+                                : 'ينحفظ تلقائياً من تكتب'),
+                        onChanged: (v) {
+                          store.connectors[k] = v.trim();
+                          store.save();
+                        },
+                        onFieldSubmitted: (v) {
+                          store.connectors[k] = v.trim();
                           store.log('انحفظ موصل $k');
+                          store.save();
                           store.refresh();
                         },
                       ),
@@ -741,6 +754,16 @@ class MoreScreen extends StatelessWidget {
           store.arabic = !store.arabic;
           store.save();
           store.refresh();
+        }),
+        tile('تحديث التطبيق 🔄', 'نزّل أحدث نسخة، بياناتك تبقى', Icons.system_update,
+            () async {
+          final ok = await store.openUpdate();
+          if (!ok && context.mounted) {
+            copyText(
+                context,
+                'https://github.com/husseinbhaa2027-blip/mahdi-agent-relay-pro/releases/latest/download/Mahdi-Agent-Relay-Pro.apk',
+                'اننسخ رابط التحديث ✅');
+          }
         }),
         tile('نسخة احتياطية 💾', 'انسخ كل بياناتك', Icons.backup, () {
           copyText(context, jsonEncode(store.exportJson()),

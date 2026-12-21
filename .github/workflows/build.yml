@@ -1,5 +1,7 @@
 name: Build APK
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -25,3 +27,10 @@ jobs:
         with:
           name: mahdi-agent-relay-pro-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+      - name: Publish fixed update release
+        if: github.ref == 'refs/heads/main'
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk Mahdi-Agent-Relay-Pro.apk
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest Mahdi-Agent-Relay-Pro.apk --title "Mahdi Agent Relay Pro" --notes "Latest signed update"

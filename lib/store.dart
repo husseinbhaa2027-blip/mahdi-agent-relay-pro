@@ -158,6 +158,7 @@ class Store extends ChangeNotifier {
         'tasks': tasks.map((e) => e.toJson()).toList(),
         'channels': channels.map((e) => e.toJson()).toList(),
         'audit': audit, 'skills': skills, 'guardrails': guardrails,
+        'connectors': connectors,
         'onboarded': onboarded, 'arabic': arabic,
       };
 
@@ -170,6 +171,9 @@ class Store extends ChangeNotifier {
     skills = List<String>.from(j['skills'] ?? skills);
     if (j['guardrails'] != null) {
       guardrails = Map<String, bool>.from(j['guardrails']);
+    }
+    if (j['connectors'] != null) {
+      connectors = {...connectors, ...Map<String, String>.from(j['connectors'])};
     }
     onboarded = j['onboarded'] ?? false;
     arabic = j['arabic'] ?? true;
@@ -217,6 +221,18 @@ class Store extends ChangeNotifier {
       try {
         await writeFile('$d/relay.json', jsonEncode(exportJson()));
       } catch (_) {}
+    }
+  }
+
+  Future<bool> openUpdate() async {
+    try {
+      await _ch.invokeMethod('openUrl', {
+        'url':
+            'https://github.com/husseinbhaa2027-blip/mahdi-agent-relay-pro/releases/latest/download/Mahdi-Agent-Relay-Pro.apk'
+      });
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 

@@ -2,6 +2,8 @@ package com.mahdi.mahdi_agent_relay
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import io.flutter.embedding.android.FlutterActivity
@@ -13,6 +15,13 @@ class MainActivity : FlutterActivity() {
     MethodChannel(engine.dartExecutor.binaryMessenger, "mahdi/relay").setMethodCallHandler { call, result ->
       when (call.method) {
         "filesDir" -> result.success(filesDir.absolutePath)
+        "openUrl" -> {
+          val url = call.argument<String>("url") ?: ""
+          try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            result.success(true)
+          } catch (e: Exception) { result.success(false) }
+        }
         "notify" -> {
           val title = call.argument<String>("title") ?: "وكلاء مهدي"
           val body = call.argument<String>("body") ?: ""

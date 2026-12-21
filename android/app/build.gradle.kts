@@ -31,9 +31,8 @@ android {
 
     packaging {
         jniLibs {
-            // Legacy packaging compresses native libs in the APK: download ~8MB not 17MB.
-            // (Modern uncompressed-aligned packaging is for Play splits, not direct download.)
-            useLegacyPackaging = true
+            // Full universal APK as Mahdi requested (all ABIs, uncompressed libs).
+            useLegacyPackaging = false
         }
         resources {
             excludes += setOf("/META-INF/{AL2.0,LGPL2.1}")
@@ -55,8 +54,8 @@ android {
         release {
             signingConfig = if (System.getenv("KEYSTORE_PATH") != null)
                 signingConfigs.getByName("release") else signingConfigs.getByName("debug")
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }

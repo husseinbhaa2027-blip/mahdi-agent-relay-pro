@@ -92,6 +92,11 @@ Future<void> copyText(BuildContext c, String s, String done) async {
   }
 }
 
+bool isMiro(Agent a) => a.id == 'agent-miro' || a.name.trim() == 'ميرو';
+ImageProvider agentImage(Agent a) => isMiro(a)
+    ? const AssetImage('assets/images/miro_black.webp')
+    : AssetImage('assets/images/agent_${a.avatar}.png');
+
 class Onboarding extends StatefulWidget {
   const Onboarding({super.key});
   @override
@@ -120,6 +125,8 @@ class _OnboardingState extends State<Onboarding> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  Image.asset('assets/images/miro_black.webp', height: 220),
+                  const SizedBox(height: 12),
                   Text(pages[step].$1,
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.headlineMedium),
@@ -185,16 +192,16 @@ class _HomeState extends State<Home> {
   int tab = 0;
   @override
   Widget build(BuildContext context) {
-    final screens = [
-      const Dashboard(),
-      const NetworkMap(),
-      const MessagesScreen(),
-      const TasksScreen(),
-      const MoreScreen(),
-    ];
     return Scaffold(
       body: AnimatedBuilder(
-          animation: store, builder: (_, __) => screens[tab]),
+          animation: store,
+          builder: (_, __) => switch (tab) {
+                0 => Dashboard(),
+                1 => NetworkMap(),
+                2 => MessagesScreen(),
+                3 => TasksScreen(),
+                _ => MoreScreen(),
+              }),
       bottomNavigationBar: NavigationBar(
         height: 86,
         backgroundColor: const Color(0xFF111A3D),
@@ -239,9 +246,13 @@ class Dashboard extends StatelessWidget {
                 height: 210,
                 color: bg.withValues(alpha: .45),
                 alignment: Alignment.center,
-                child: const Text('وكلاء مهدي 🤖',
-                    style: TextStyle(
-                        fontSize: 44, fontWeight: FontWeight.bold, color: Colors.white))),
+                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Image.asset('assets/images/miro_black.webp', height: 190),
+                  const SizedBox(width: 12),
+                  const Text('وكلاء مهدي',
+                      style: TextStyle(
+                          fontSize: 44, fontWeight: FontWeight.bold, color: Colors.white)),
+                ])),
           ]),
         ),
         const SizedBox(height: 16),
@@ -281,7 +292,8 @@ class Dashboard extends StatelessWidget {
               child: Row(children: [
                 CircleAvatar(
                     radius: 36,
-                    backgroundImage: AssetImage('assets/images/agent_${a.avatar}.png')),
+                    backgroundColor: Colors.white,
+                    backgroundImage: agentImage(a)),
                 const SizedBox(width: 16),
                 Expanded(
                     child: Text(
@@ -404,8 +416,8 @@ class NetworkMap extends StatelessWidget {
                           backgroundColor: gold,
                           child: CircleAvatar(
                               radius: 42,
-                              backgroundImage:
-                                  AssetImage('assets/images/agent_${a.avatar}.png'))),
+                              backgroundColor: Colors.white,
+                              backgroundImage: agentImage(a))),
                       Container(
                         padding:
                             const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -629,7 +641,9 @@ class MoreScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     Widget tile(String title, String sub, IconData icon, VoidCallback onTap) =>
         bigCard(
-            child: ListTile(
+            child: Material(
+                color: Colors.transparent,
+                child: ListTile(
           leading: Icon(icon, size: 44, color: gold),
           title: Text(title,
               style: const TextStyle(
@@ -638,8 +652,8 @@ class MoreScreen extends StatelessWidget {
               Text(sub, style: const TextStyle(fontSize: 19, color: Colors.white70)),
           trailing: const Icon(Icons.arrow_back_ios, color: gold, size: 30),
           onTap: onTap,
-        ));
-    void page(String title, Widget body) => Navigator.push(
+        )));
+    void page(String title, Widget Function() body) => Navigator.push(
         context,
         MaterialPageRoute(
             builder: (_) => Scaffold(
@@ -647,7 +661,7 @@ class MoreScreen extends StatelessWidget {
                       title: Text(title, style: const TextStyle(fontSize: 28)),
                       backgroundColor: const Color(0xFF111A3D)),
                   body:
-                      AnimatedBuilder(animation: store, builder: (_, __) => body),
+                      AnimatedBuilder(animation: store, builder: (_, __) => body()),
                 )));
     return SafeArea(
       child: ListView(padding: const EdgeInsets.all(20), children: [
@@ -657,7 +671,7 @@ class MoreScreen extends StatelessWidget {
         tile('القنوات 📢', 'رسالة وحدة توصل للكل', Icons.campaign, () {
           page(
               'القنوات',
-              ListView(padding: const EdgeInsets.all(20), children: [
+              () => ListView(padding: const EdgeInsets.all(20), children: [
                 ElevatedButton(
                     onPressed: () {
                       store.channels.add(Channel(
@@ -679,9 +693,9 @@ class MoreScreen extends StatelessWidget {
         tile('قواعد الحماية 🛡️', 'شنو مسموح وشنو ممنوع', Icons.shield, () {
           page(
               'الحماية',
-              ListView(padding: const EdgeInsets.all(20), children: [
+              () => ListView(padding: const EdgeInsets.all(20), children: [
                 ...store.guardrails.entries.map((e) => bigCard(
-                        child: SwitchListTile(
+                        child: Material(color: Colors.transparent, child: SwitchListTile(
                       title: Text(e.key,
                           style: const TextStyle(fontSize: 24, color: Colors.white)),
                       value: e.value,
@@ -692,13 +706,13 @@ class MoreScreen extends StatelessWidget {
                         store.save();
                         store.refresh();
                       },
-                    ))),
+                    )))),
               ]));
         }),
         tile('المهارات 🎯', 'كل وكيل شنو يعرف يسوي', Icons.psychology, () {
           page(
               'المهارات',
-              ListView(padding: const EdgeInsets.all(20), children: [
+              () => ListView(padding: const EdgeInsets.all(20), children: [
                 Wrap(
                     spacing: 12,
                     runSpacing: 12,
@@ -717,7 +731,7 @@ class MoreScreen extends StatelessWidget {
         tile('سجل النشاط 📜', 'منو سوّى شنو ومتى', Icons.history, () {
           page(
               'سجل النشاط',
-              ListView(
+              () => ListView(
                   padding: const EdgeInsets.all(20),
                   children: store.audit
                       .map((s) => bigCard(
@@ -726,66 +740,13 @@ class MoreScreen extends StatelessWidget {
                       .toList()));
         }),
         tile('الموصلات 🔌', 'OpenAI وClaude وGemini وغيرها', Icons.cable, () {
-          page(
-              'الموصلات',
-              ListView(padding: const EdgeInsets.all(20), children: [
-                const Text(
-                    'المفاتيح تنكتب هنا داخل التطبيق بس، لا تدزها لأحد بالمحادثة.',
-                    style: TextStyle(fontSize: 21, color: gold)),
-                const SizedBox(height: 16),
-                ...store.connectors.keys.map((k) => Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: TextFormField(
-                        initialValue: store.connectors[k],
-                        obscureText: true,
-                        style: const TextStyle(fontSize: 22, color: Colors.white),
-                        decoration: InputDecoration(
-                            labelText: k,
-                            hintText: 'الصق المفتاح هنا',
-                            suffixIcon: (store.connectors[k] ?? '').isNotEmpty
-                                ? const Icon(Icons.check_circle, color: Colors.greenAccent)
-                                : null,
-                            helperText: (store.connectors[k] ?? '').isNotEmpty
-                                ? 'محفوظ ✅'
-                                : 'ينحفظ تلقائياً من تكتب'),
-                        onChanged: (v) {
-                          store.connectors[k] = v.trim();
-                          store.save();
-                        },
-                        onFieldSubmitted: (v) {
-                          store.connectors[k] = v.trim();
-                          store.log('انحفظ موصل $k');
-                          store.save();
-                          store.refresh();
-                        },
-                      ),
-                    )),
-                const SizedBox(height: 10),
-                ElevatedButton.icon(
-                  icon: const Icon(Icons.cloud_upload, size: 32),
-                  label: const Text('🚀 انشر بوابة Cloudflare الثابتة'),
-                  onPressed: () async {
-                    final msg = await publishCloudflare(store);
-                    if (context.mounted) copyText(context, store.tunnelUrl.isEmpty ? msg : '${store.tunnelUrl}/mcp', msg);
-                  },
-                ),
-                const SizedBox(height: 12),
-                ElevatedButton.icon(
-                  icon: const Icon(Icons.sync, size: 32),
-                  label: const Text('🔄 زامن ويا البوابة'),
-                  onPressed: () async {
-                    final msg = await syncTunnel(store);
-                    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg, style: const TextStyle(fontSize: 22))));
-                  },
-                ),
-                if (store.tunnelUrl.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 16), child: Text('🌐 ${store.tunnelUrl}/mcp', style: const TextStyle(fontSize: 22, color: gold))),
-              ]));
+          page('الموصلات', () => ConnectorsPage());
         }),
         tile('الملفات والروابط 🔗', 'روابط ملفات تنتهي بعد ساعة', Icons.folder,
             () {
           page(
               'الملفات',
-              ListView(padding: const EdgeInsets.all(20), children: [
+              () => ListView(padding: const EdgeInsets.all(20), children: [
                 const Text(
                     'الوكلاء يكدرون يرفعون ملفات عبر المركز، وكل ملف له رابط سري ينتهي بعد ساعة حتى ما ينتشر.',
                     style: TextStyle(fontSize: 22, color: Colors.white)),
@@ -830,5 +791,137 @@ class MoreScreen extends StatelessWidget {
         }),
       ]),
     );
+  }
+}
+
+
+class ConnectorsPage extends StatefulWidget {
+  const ConnectorsPage({super.key});
+  @override
+  State<ConnectorsPage> createState() => _ConnectorsPageState();
+}
+
+class _ConnectorsPageState extends State<ConnectorsPage> {
+  bool busy = false;
+  String status = '';
+
+  Future<void> _publish() async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      status = 'دا أنشر البوابة… انتظر مهدي';
+    });
+    final msg = await publishCloudflare(store, onProgress: (m) {
+      if (mounted) setState(() => status = m);
+    });
+    if (!mounted) return;
+    setState(() {
+      busy = false;
+      status = msg;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(msg, style: const TextStyle(fontSize: 22)),
+        backgroundColor:
+            msg.startsWith('اننشرت') ? Colors.green.shade800 : Colors.red.shade800,
+        duration: const Duration(seconds: 6)));
+  }
+
+  Future<void> _sync() async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      status = 'دا أزامن ويا البوابة… انتظر مهدي';
+    });
+    final msg = await syncTunnel(store);
+    if (!mounted) return;
+    setState(() {
+      busy = false;
+      status = msg;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(msg, style: const TextStyle(fontSize: 22)),
+        backgroundColor:
+            msg.startsWith('تمت') ? Colors.green.shade800 : Colors.red.shade800,
+        duration: const Duration(seconds: 6)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(padding: const EdgeInsets.all(20), children: [
+      const Text(
+          'المفاتيح تنكتب هنا داخل التطبيق بس، لا تدزها لأحد بالمحادثة.',
+          style: TextStyle(fontSize: 21, color: gold)),
+      const SizedBox(height: 16),
+      ...store.connectors.keys.map((k) => Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: TextFormField(
+              key: ValueKey('connector-$k'),
+              initialValue: store.connectors[k],
+              obscureText: true,
+              style: const TextStyle(fontSize: 22, color: Colors.white),
+              decoration: InputDecoration(
+                  labelText: k,
+                  hintText: 'الصق المفتاح هنا',
+                  suffixIcon: (store.connectors[k] ?? '').isNotEmpty
+                      ? const Icon(Icons.check_circle, color: Colors.greenAccent)
+                      : null,
+                  helperText: (store.connectors[k] ?? '').isNotEmpty
+                      ? 'محفوظ ✅'
+                      : 'ينحفظ تلقائياً من تكتب'),
+              onChanged: (v) {
+                store.connectors[k] = v.trim();
+                store.save();
+                setState(() {});
+              },
+              onFieldSubmitted: (v) {
+                store.connectors[k] = v.trim();
+                store.log('انحفظ موصل $k');
+                store.save();
+                store.refresh();
+                setState(() {});
+              },
+            ),
+          )),
+      const SizedBox(height: 10),
+      ElevatedButton.icon(
+        key: const ValueKey('publish-gateway'),
+        icon: busy
+            ? const SizedBox(
+                width: 30, height: 30, child: CircularProgressIndicator(color: Colors.black))
+            : const Icon(Icons.cloud_upload, size: 32),
+        label: Text(busy ? 'دا يشتغل… انتظر' : '🚀 انشر بوابة Cloudflare الثابتة'),
+        onPressed: busy ? null : _publish,
+      ),
+      const SizedBox(height: 12),
+      ElevatedButton.icon(
+        key: const ValueKey('sync-gateway'),
+        icon: const Icon(Icons.sync, size: 32),
+        label: const Text('🔄 زامن ويا البوابة'),
+        onPressed: busy ? null : _sync,
+      ),
+      if (status.isNotEmpty)
+        bigCard(
+            child: SelectableText(status,
+                style: const TextStyle(
+                    fontSize: 24, fontWeight: FontWeight.bold, color: Colors.white))),
+      if (store.tunnelUrl.isNotEmpty) ...[
+        bigCard(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('🌐 رابط البوابة الثابت:',
+              style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: gold)),
+          const SizedBox(height: 8),
+          SelectableText('${store.tunnelUrl}/mcp',
+              style: const TextStyle(fontSize: 24, color: Colors.white)),
+          const SizedBox(height: 12),
+          ElevatedButton.icon(
+            key: const ValueKey('copy-gateway'),
+            icon: const Icon(Icons.copy, size: 30),
+            label: const Text('انسخ رابط البوابة'),
+            onPressed: () =>
+                copyText(context, '${store.tunnelUrl}/mcp', 'اننسخ رابط البوابة ✅'),
+          ),
+        ])),
+      ],
+    ]);
   }
 }

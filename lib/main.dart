@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'store.dart';
 import 'server_stub.dart' if (dart.library.io) 'server_io.dart';
+import 'cloudflare.dart';
 
 const gold = Color(0xFFFFC233);
 const bg = Color(0xFF0A1028);
@@ -79,7 +80,7 @@ class App extends StatelessWidget {
 }
 
 String connectText(Agent a) =>
-    'اربط نفسك بمركز وكلاء مهدي.\nرابط الربط: ${store.serverUrl.isEmpty ? 'http://IP-تلفون-مهدي:4242' : store.serverUrl}/mcp\nاسمك: ${a.name}\nرمزك السري: ${a.token}\nلا تشارك رمزك مع أحد.';
+    'اربط نفسك بمركز وكلاء مهدي.\nرابط الربط: ${store.tunnelUrl.isNotEmpty ? store.tunnelUrl : (store.serverUrl.isEmpty ? 'http://IP-تلفون-مهدي:4242' : store.serverUrl)}/mcp\nاسمك: ${a.name}\nرمزك السري: ${a.token}\nلا تشارك رمزك مع أحد.';
 
 Future<void> copyText(BuildContext c, String s, String done) async {
   await Clipboard.setData(ClipboardData(text: s));
@@ -259,6 +260,8 @@ class Dashboard extends StatelessWidget {
                   : '🔴 المركز واقف (افتح التطبيق على الواي فاي)',
               style: Theme.of(context).textTheme.bodyLarge),
           const SizedBox(height: 14),
+          if (store.tunnelUrl.isNotEmpty) Text('🌐 البوابة الثابتة:\n${store.tunnelUrl}/mcp', style: Theme.of(context).textTheme.bodyLarge),
+          const SizedBox(height: 10),
           ElevatedButton.icon(
             icon: const Icon(Icons.copy, size: 30),
             label: const Text('انسخ رابط المركز'),
@@ -290,6 +293,20 @@ class Dashboard extends StatelessWidget {
                     tooltip: 'انسخ رابط الربط',
                     onPressed: () => copyText(
                         context, connectText(a), 'اننسخ رابط ربط ${a.name} ✅')),
+                PopupMenuButton<String>(
+                  iconSize: 40,
+                  onSelected: (v) {
+                    if (v == 'rotate') { a.token = newToken(); store.log('تدوير توكن ${a.name}'); }
+                    if (v == 'revoke') { a.token = newToken(); a.online = false; store.log('إلغاء توكن ${a.name}'); }
+                    if (v == 'delete') { store.agents.remove(a); store.log('انحذف وكيل ${a.name}'); }
+                    store.save(); store.refresh();
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'rotate', child: Text('🔄 تدوير التوكن', style: TextStyle(fontSize: 22))),
+                    PopupMenuItem(value: 'revoke', child: Text('🚫 إلغاء التوكن', style: TextStyle(fontSize: 22))),
+                    PopupMenuItem(value: 'delete', child: Text('🗑️ حذف الوكيل', style: TextStyle(fontSize: 22))),
+                  ],
+                ),
               ]),
             )),
       ]),
@@ -463,10 +480,13 @@ class _MessagesScreenState extends State<MessagesScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   children: store.messages
                       .map((m) => bigCard(
-                              child: Text(
+                              child: Row(children: [
+                            Expanded(child: Text(
                             '${store.agentName(m.from)} ← ${store.agentName(m.to)} ${m.read ? '✓✓' : '• جديد'}\n${m.text}',
                             style: Theme.of(context).textTheme.bodyLarge,
-                          )))
+                            )),
+                            IconButton(iconSize: 36, icon: const Icon(Icons.delete, color: Colors.redAccent), onPressed: () { store.messages.remove(m); store.save(); store.refresh(); }),
+                          ])))
                       .toList(),
                 ),
         ),
@@ -582,6 +602,20 @@ class TasksScreen extends StatelessWidget {
                       store.save();
                       store.refresh();
                     }),
+                PopupMenuButton<String>(
+                  iconSize: 40,
+                  onSelected: (v) {
+                    if (v == 'retry') t.status = 'دا يشتغل';
+                    if (v == 'cancel') t.status = 'ملغاة';
+                    if (v == 'delete') store.tasks.remove(t);
+                    store.save(); store.refresh();
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'retry', child: Text('🔁 إعادة محاولة', style: TextStyle(fontSize: 22))),
+                    PopupMenuItem(value: 'cancel', child: Text('⛔ إلغاء', style: TextStyle(fontSize: 22))),
+                    PopupMenuItem(value: 'delete', child: Text('🗑️ حذف', style: TextStyle(fontSize: 22))),
+                  ],
+                ),
               ]),
             )),
       ]),
@@ -635,8 +669,11 @@ class MoreScreen extends StatelessWidget {
                     },
                     child: const Text('➕ قناة جديدة')),
                 ...store.channels.map((c) => bigCard(
-                    child: Text('📢 ${c.name}\nالأعضاء: ${c.members.length}',
-                        style: Theme.of(context).textTheme.bodyLarge))),
+                    child: Row(children: [
+                      Expanded(child: Text('📢 ${c.name}\nالأعضاء: ${c.members.length}',
+                        style: Theme.of(context).textTheme.bodyLarge)),
+                      IconButton(iconSize: 38, icon: const Icon(Icons.delete, color: Colors.redAccent), onPressed: () { store.channels.remove(c); store.save(); store.refresh(); }),
+                    ]))),
               ]));
         }),
         tile('قواعد الحماية 🛡️', 'شنو مسموح وشنو ممنوع', Icons.shield, () {
@@ -723,6 +760,25 @@ class MoreScreen extends StatelessWidget {
                         },
                       ),
                     )),
+                const SizedBox(height: 10),
+                ElevatedButton.icon(
+                  icon: const Icon(Icons.cloud_upload, size: 32),
+                  label: const Text('🚀 انشر بوابة Cloudflare الثابتة'),
+                  onPressed: () async {
+                    final msg = await publishCloudflare(store);
+                    if (context.mounted) copyText(context, store.tunnelUrl.isEmpty ? msg : '${store.tunnelUrl}/mcp', msg);
+                  },
+                ),
+                const SizedBox(height: 12),
+                ElevatedButton.icon(
+                  icon: const Icon(Icons.sync, size: 32),
+                  label: const Text('🔄 زامن ويا البوابة'),
+                  onPressed: () async {
+                    final msg = await syncTunnel(store);
+                    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg, style: const TextStyle(fontSize: 22))));
+                  },
+                ),
+                if (store.tunnelUrl.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 16), child: Text('🌐 ${store.tunnelUrl}/mcp', style: const TextStyle(fontSize: 22, color: gold))),
               ]));
         }),
         tile('الملفات والروابط 🔗', 'روابط ملفات تنتهي بعد ساعة', Icons.folder,
@@ -748,6 +804,9 @@ class MoreScreen extends StatelessWidget {
                     },
                     child: const Text('انسخ رابط ملف تجريبي')),
               ]));
+        }),
+        tile('مساحة العمل والدعوة 🏠', store.workspace, Icons.workspaces, () {
+          copyText(context, 'انضم لمركز وكلاء مهدي: ${store.tunnelUrl.isNotEmpty ? store.tunnelUrl : store.serverUrl}/mcp', 'اننسخت الدعوة ✅');
         }),
         tile(store.arabic ? 'English 🌐' : 'العربية 🌐',
             store.arabic ? 'Switch language' : 'بدّل اللغة', Icons.language, () {

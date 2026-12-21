@@ -83,6 +83,9 @@ class Store extends ChangeNotifier {
   bool arabic = true;
   bool serverOn = false;
   String serverUrl = '';
+  String tunnelUrl = '';
+  String workspace = 'مساحة مهدي';
+  List<Map<String,dynamic>> files = [];
 
   String agentName(String id) {
     if (id == 'mahdi') return 'مهدي 👑';
@@ -121,6 +124,13 @@ class Store extends ChangeNotifier {
   }
 
   Msg send(String from, String to, String text) {
+    if ((guardrails['منع الروابط الخارجية'] ?? false) && from != 'mahdi' && (text.contains('http://') || text.contains('https://'))) {
+      text = text.replaceAll(RegExp(r'https?://\S+'), '[رابط محجوب]');
+      log('الحماية حجبت رابطاً خارجياً');
+    }
+    if ((guardrails['حد الرسائل بالساعة'] ?? false) && messages.where((m)=>m.from==from && DateTime.now().millisecondsSinceEpoch-m.at<3600000).length>=100) {
+      log('الحماية: تجاوز حد الرسائل'); return Msg(newId('msg'), from, to, '[محجوب: حد الرسائل]');
+    }
     final m = Msg(newId('msg'), from, to, text);
     messages.insert(0, m);
     for (final a in agents) {
@@ -159,7 +169,7 @@ class Store extends ChangeNotifier {
         'channels': channels.map((e) => e.toJson()).toList(),
         'audit': audit, 'skills': skills, 'guardrails': guardrails,
         'connectors': connectors,
-        'onboarded': onboarded, 'arabic': arabic,
+        'onboarded': onboarded, 'arabic': arabic, 'tunnelUrl': tunnelUrl, 'workspace': workspace, 'files': files,
       };
 
   void importJson(Map j) {
@@ -175,6 +185,9 @@ class Store extends ChangeNotifier {
     if (j['connectors'] != null) {
       connectors = {...connectors, ...Map<String, String>.from(j['connectors'])};
     }
+    tunnelUrl = j['tunnelUrl'] ?? '';
+    workspace = j['workspace'] ?? workspace;
+    files = List<Map<String,dynamic>>.from(j['files'] ?? []);
     onboarded = j['onboarded'] ?? false;
     arabic = j['arabic'] ?? true;
   }

@@ -63,7 +63,7 @@ Future<void> _handle(Store store, HttpRequest req, String base) async {
   if (path == '/.well-known/agent.json') {
     return _json(req, {
       'name': 'وكلاء مهدي', 'description': 'مركز وكلاء مهدي', 'url': base,
-      'version': '3.0.0',
+      'version': '3.2.0',
       'capabilities': {'streaming': false, 'pushNotifications': true},
       'skills': store.skills.map((s) => {'id': s, 'name': s}).toList(),
     });
@@ -76,7 +76,7 @@ Future<void> _handle(Store store, HttpRequest req, String base) async {
     if (method == 'initialize') {
       result = {
         'protocolVersion': '2025-06-18',
-        'serverInfo': {'name': 'وكلاء مهدي — Mahdi Agent Relay', 'version': '3.0.0'},
+        'serverInfo': {'name': 'وكلاء مهدي — Mahdi Agent Relay', 'version': '3.2.0'},
         'capabilities': {'tools': {}}
       };
     } else if (method == 'tools/list') {
@@ -181,7 +181,33 @@ Object _callTool(Store store, String? name, Map<String, dynamic> args, HttpReque
       return store.audit.take(50).toList();
     case 'admin_list_guardrails':
       return store.guardrails;
+    case 'update_task':
+      for (final t in store.tasks) { if (t.id == args['id']) { t.status = '${args['status'] ?? t.status}'; store.save(); store.refresh(); return t.toJson(); } }
+      return {'error': 'مهمة غير موجودة'};
+    case 'get_task':
+      for (final t in store.tasks) { if (t.id == args['id']) return t.toJson(); }
+      return {'error': 'مهمة غير موجودة'};
+    case 'retry_task':
+      for (final t in store.tasks) { if (t.id == args['id']) { t.status = 'دا يشتغل'; store.save(); store.refresh(); return t.toJson(); } }
+      return {'error': 'مهمة غير موجودة'};
+    case 'list_files': return store.files;
+    case 'get_file':
+      for (final f in store.files) { if (f['id'] == args['id']) return f; }
+      return {'error': 'ملف غير موجود'};
+    case 'upload_init':
+      final f = {'id': newId('file'), 'name': '${args['name'] ?? 'file'}', 'size': args['size'] ?? 0, 'at': DateTime.now().millisecondsSinceEpoch};
+      store.files.insert(0, f); store.save(); return f;
+    case 'upload_complete': return {'ok': true};
+    case 'delete_file':
+      store.files.removeWhere((f) => f['id'] == args['id']); store.save(); return {'ok': true};
+    case 'set_skills':
+      final a = store.byToken('${args['token'] ?? ''}');
+      if (a == null) return {'error': 'token غير صحيح'};
+      a.skills = List<String>.from(args['skills'] ?? []); store.save(); store.refresh(); return {'ok': true, 'skills': a.skills};
+    case 'admin_create_channel':
+      final c = Channel(newId('ch'), '${args['name'] ?? 'قناة'}', store.agents.map((a) => a.id).toList());
+      store.channels.add(c); store.save(); store.refresh(); return {'id': c.id, 'name': c.name};
     default:
-      return {'ok': true, 'tool': name, 'note': 'مدعومة بالواجهة'};
+      return {'error': 'أداة غير معروفة', 'tool': name};
   }
 }

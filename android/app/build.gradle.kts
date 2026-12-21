@@ -27,8 +27,6 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        // Mahdi's phone is arm64; shipping x86_64/armeabi tripled the download.
-        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     packaging {

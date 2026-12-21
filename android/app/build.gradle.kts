@@ -31,8 +31,9 @@ android {
 
     packaging {
         jniLibs {
-            // Compress native libs inside the APK (was stored uncompressed: 17MB raw).
-            useLegacyPackaging = false
+            // Legacy packaging compresses native libs in the APK: download ~8MB not 17MB.
+            // (Modern uncompressed-aligned packaging is for Play splits, not direct download.)
+            useLegacyPackaging = true
         }
         resources {
             excludes += setOf("/META-INF/{AL2.0,LGPL2.1}")

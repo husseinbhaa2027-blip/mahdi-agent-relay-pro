@@ -15,11 +15,11 @@ export default { async fetch(req, env) {
  const url=new URL(req.url); const cors={'Access-Control-Allow-Origin':'*','Content-Type':'application/json'};
  if(req.method==='OPTIONS') return new Response('{}',{headers:cors});
  const j=o=>new Response(JSON.stringify(o),{headers:cors});
- if(url.pathname==='/.well-known/agent.json') return j({name:'وكلاء مهدي',url:url.origin,version:'3.3.0',capabilities:{streaming:false,pushNotifications:true},skills:[]});
+ if(url.pathname==='/.well-known/agent.json') return j({name:'وكلاء مهدي',url:url.origin,version:'3.3.1',capabilities:{streaming:false,pushNotifications:true},skills:[]});
  if(url.pathname==='/api/health') return j({ok:true,gateway:'cloudflare'});
  if(url.pathname==='/mcp'){
    const b=await req.json().catch(()=>({})); const id=b.id;
-   if(b.method==='initialize') return j({jsonrpc:'2.0',id,result:{protocolVersion:'2025-06-18',serverInfo:{name:'وكلاء مهدي — Mahdi Agent Relay',version:'3.3.0'},capabilities:{tools:{}}}});
+   if(b.method==='initialize') return j({jsonrpc:'2.0',id,result:{protocolVersion:'2025-06-18',serverInfo:{name:'وكلاء مهدي — Mahdi Agent Relay',version:'3.3.1'},capabilities:{tools:{}}}});
    if(b.method==='tools/list'){const t=['send_message','read_messages','list_agents','list_channels','create_task','update_task','get_task','list_tasks','retry_task','list_files','get_file','upload_init','upload_complete','delete_file','list_skills','set_skills'];return j({jsonrpc:'2.0',id,result:{tools:t.map(n=>({name:n,description:n,inputSchema:{type:'object',properties:{}}}))}});}
    if(b.method==='tools/call'){
      const name=b.params?.name, a=b.params?.arguments||{};

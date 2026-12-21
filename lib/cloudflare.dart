@@ -73,14 +73,14 @@ async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET'
 let S=null;
 async function boot(){
   const st=await api('/api/status');
-  if(!st.setup){app.innerHTML='<div class=card><b>أول مرة:</b> اختار كلمة سر إلك مهدي، بيها تدخل بعدين.<input id=p type=password placeholder="كلمة السر"><button onclick="setup()">ثبّت كلمة السر وادخل</button></div>';return}
+  if(!st.setup){app.innerHTML='<div class=card><b>أول مرة مهدي:</b> اختار كلمة سر إلك وثبّتها، وبعدها تطلع لك رسائل الوكلاء مباشرة. رسائل ميرو موجودة وتنتظرك هنا.<input id=p type=password placeholder="كلمة السر"><button onclick="setup()">ثبّت كلمة السر وادخل</button></div>';return}
   try{S=await api('/api/state');home()}catch(e){app.innerHTML='<div class=card>ادخل كلمة السر<input id=p type=password placeholder="كلمة السر"><button onclick="login()">دخول</button></div>'}
 }
 async function setup(){await api('/api/setup',{password:document.getElementById('p').value});boot()}
 async function login(){await api('/api/login',{password:document.getElementById('p').value});boot()}
 function home(){
-  app.innerHTML='<nav><button onclick="vAgents()">الوكلاء</button><button onclick="vMsgs()">الرسائل</button><button onclick="vTasks()">المهام</button><button onclick="boot()">تحديث</button></nav><div id=v></div>';
-  vAgents();
+  app.innerHTML='<nav><button onclick="vMsgs()">💬 الرسائل</button><button onclick="vAgents()">الوكلاء</button><button onclick="vTasks()">المهام</button><button onclick="boot()">تحديث</button></nav><div id=v></div>';
+  vMsgs();
 }
 function vAgents(){
   document.getElementById('v').innerHTML='<div class=card>'+(S.agents.length?S.agents.map(a=>'🤖 <b>'+esc(a.name)+'</b> '+(a.revoked?'(ملغي)':'')+'<br><span class=small>آخر ظهور: '+esc(a.lastSeen||'بعد ما دخل')+'</span>'+(a.revoked?'':' <button style="width:auto;padding:6px 14px" onclick="revoke(\\''+a.id+'\\')">إلغاء التوكن</button>')+'<hr>').join(''):'بعد ماكو وكلاء')+
@@ -153,7 +153,7 @@ export class RelayDO {
     if (path === "/" || path === "/index.html")
       return new Response(HTML, { headers: { "content-type": "text/html;charset=utf-8" } });
     if (path === "/.well-known/mcp/server-card.json")
-      return json({ name: "وكلاء مهدي", version: "3.4.1", mcp: { endpoint: url.origin + "/mcp", transport: "streamable-http" }, description: "رسائل ومهام بين وكلاء مهدي. الدخول بتوكن وكيل." });
+      return json({ name: "وكلاء مهدي", version: "3.4.2", mcp: { endpoint: url.origin + "/mcp", transport: "streamable-http" }, description: "رسائل ومهام بين وكلاء مهدي. الدخول بتوكن وكيل." });
 
     const db = await this.db();
     let body = {};
@@ -285,7 +285,7 @@ export class RelayDO {
       const reply = (result) => json({ jsonrpc: "2.0", id: body.id ?? null, result });
       const textReply = (o) => reply({ content: [{ type: "text", text: typeof o === "string" ? o : JSON.stringify(o, null, 2) }] });
       if (body.method === "initialize")
-        return reply({ protocolVersion: body.params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "وكلاء مهدي", version: "3.4.1" }, instructions: "أنت وكيل عند مهدي. اقرأ رسائلك ومهامك، ونفّذ، وحدّث الحالة. لا تحجي إلا إذا مهدي كتب أو عندك مهمة." });
+        return reply({ protocolVersion: body.params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "وكلاء مهدي", version: "3.4.2" }, instructions: "أنت وكيل عند مهدي. اقرأ رسائلك ومهامك، ونفّذ، وحدّث الحالة. لا تحجي إلا إذا مهدي كتب أو عندك مهمة." });
       if (body.method === "ping") return reply({});
       if (String(body.method || "").startsWith("notifications/")) return new Response(null, { status: 202, headers: { "access-control-allow-origin": "*" } });
       if (body.method === "tools/list") return reply({ tools });
@@ -407,35 +407,129 @@ Future<String> publishCloudflare(Store store,
   }
 }
 
-Future<String> syncTunnel(Store store) async {
-  if (store.tunnelUrl.isEmpty) return '❌ انشر البوابة أولاً، وبعدها زامن';
+/// One gateway HTTP call. Body goes as UTF-8 bytes (same latin1 trap as
+/// the publish bug), session cookie attached when we have one.
+Future<({int status, String body, String? setCookie})> _gatewayCall(
+    String method, String url,
+    {String session = '', Object? jsonBody}) async {
   final c = HttpClient();
   c.connectionTimeout = const Duration(seconds: 15);
   try {
-    final r = await c
-        .getUrl(Uri.parse('${store.tunnelUrl}/api/status'))
-        .timeout(const Duration(seconds: 20));
+    final r = await c.openUrl(method, Uri.parse(url)).timeout(const Duration(seconds: 20));
+    if (session.isNotEmpty) r.headers.set('Cookie', 'session=$session');
+    if (jsonBody != null) {
+      r.headers.contentType = ContentType.json;
+      final bytes = utf8.encode(jsonEncode(jsonBody));
+      r.contentLength = bytes.length;
+      r.add(bytes);
+    }
     final resp = await r.close().timeout(const Duration(seconds: 30));
     final body =
         await utf8.decoder.bind(resp).join().timeout(const Duration(seconds: 30));
-    if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      return '❌ البوابة ردت ${resp.statusCode}: ${shortErrorText(body)}';
+    return (
+      status: resp.statusCode,
+      body: body,
+      setCookie: resp.headers.value('set-cookie')
+    );
+  } finally {
+    c.close(force: true);
+  }
+}
+
+String _gatewayBase(Store store, String? baseUrl) =>
+    (baseUrl ?? store.tunnelUrl).replaceAll(RegExp(r'/+$'), '');
+
+/// Log in to the gateway with Mahdi's owner password, keep only the
+/// session cookie (never the password), then pull messages/tasks/agents.
+Future<String> gatewayLoginAndSync(Store store, String password,
+    {String? baseUrl}) async {
+  final base = _gatewayBase(store, baseUrl);
+  if (password.trim().isEmpty) return '❌ اكتب كلمة سر البوابة أولاً';
+  if (base.isEmpty) return '❌ ماكو رابط بوابة بعد';
+  try {
+    final r = await _gatewayCall('POST', '$base/api/login',
+        jsonBody: {'password': password});
+    if (r.status == 401) return '❌ كلمة سر البوابة غلط، جرّب مرة ثانية';
+    if (r.status < 200 || r.status >= 300) {
+      return '❌ البوابة ردت ${r.status}: ${shortErrorText(r.body)}';
     }
-    final j = jsonDecode(body);
-    store.log(
-        'فحص البوابة: ${j['agents']} وكيل، كلمة السر ${j['setup'] == true ? 'مثبتة' : 'بعد ما تثبتت'}');
+    final m = RegExp(r'session=([a-f0-9]+)').firstMatch(r.setCookie ?? '');
+    if (m == null) return '❌ البوابة ما رجّعت جلسة دخول، جرّب مرة ثانية';
+    store.gatewaySession = m.group(1)!;
+    await store.save();
+    return await fetchGatewayState(store, baseUrl: base);
+  } on TimeoutException {
+    return '❌ انتهت مهلة الاتصال بالبوابة. تأكد من الإنترنت وحاول مرة ثانية';
+  } on SocketException catch (e) {
+    return '❌ ما كدرت أوصل للبوابة: ${shortErrorText(e.message)}';
+  } catch (e) {
+    return '❌ فشل دخول البوابة: ${shortErrorText(e)}';
+  }
+}
+
+/// Pull /api/state (agents, messages, tasks) into the app. This is the
+/// missing half that made gateway messages invisible in the app.
+Future<String> fetchGatewayState(Store store, {String? baseUrl}) async {
+  final base = _gatewayBase(store, baseUrl);
+  if (base.isEmpty) return '❌ ماكو رابط بوابة بعد';
+  if (store.gatewaySession.isEmpty) {
+    return '❌ ادخل كلمة سر البوابة مرة وحدة حتى أسحب الرسائل والمهام';
+  }
+  try {
+    final r = await _gatewayCall('GET', '$base/api/state',
+        session: store.gatewaySession);
+    if (r.status == 401) {
+      store.gatewaySession = '';
+      await store.save();
+      store.refresh();
+      return '❌ انتهت جلسة البوابة، ادخل كلمة السر مرة ثانية';
+    }
+    if (r.status < 200 || r.status >= 300) {
+      return '❌ البوابة ردت ${r.status}: ${shortErrorText(r.body)}';
+    }
+    final j = Map<String, dynamic>.from(jsonDecode(r.body) as Map);
+    final counts = store.mergeGatewayState(j);
     await store.save();
     store.refresh();
-    return j['setup'] == true
-        ? 'البوابة شغالة ✅ ${j['agents']} وكيل مسجل'
-        : 'البوابة شغالة ✅ افتح رابطها وثبّت كلمة سرك أول مرة';
+    final totalMsgs = (j['messages'] as List? ?? []).length;
+    return 'تمت المزامنة ✅ سحبت $totalMsgs رسالة من البوابة '
+        '(${counts.messages} جديدة)، والمهام والوكلاء محدّثة';
+  } on TimeoutException {
+    return '❌ انتهت مهلة الاتصال بالبوابة. تأكد من الإنترنت وحاول مرة ثانية';
+  } on SocketException catch (e) {
+    return '❌ ما كدرت أوصل للبوابة: ${shortErrorText(e.message)}';
+  } catch (e) {
+    return '❌ فشل سحب رسائل البوابة: ${shortErrorText(e)}';
+  }
+}
+
+Future<String> syncTunnel(Store store, {String? baseUrl}) async {
+  final base = _gatewayBase(store, baseUrl);
+  if (base.isEmpty) return '❌ انشر البوابة أولاً، وبعدها زامن';
+  try {
+    final r = await _gatewayCall('GET', '$base/api/status');
+    if (r.status < 200 || r.status >= 300) {
+      return '❌ البوابة ردت ${r.status}: ${shortErrorText(r.body)}';
+    }
+    final j = jsonDecode(r.body);
+    store.log(
+        'فحص البوابة: ${j['agents']} وكيل، كلمة السر ${j['setup'] == true ? 'مثبتة' : 'بعد ما تثبتت'}');
+    if (j['setup'] != true) {
+      await store.save();
+      store.refresh();
+      return 'البوابة شغالة ✅ افتح رابطها وثبّت كلمة سرك أول مرة';
+    }
+    if (store.gatewaySession.isEmpty) {
+      await store.save();
+      store.refresh();
+      return '❌ البوابة شغالة وبيها ${j['agents']} وكيل، بس ادخل كلمة سر البوابة مرة وحدة حتى أسحب الرسائل والمهام للتطبيق';
+    }
+    return await fetchGatewayState(store, baseUrl: base);
   } on TimeoutException {
     return '❌ انتهت مهلة الاتصال بالبوابة. تأكد من الإنترنت وحاول مرة ثانية';
   } on SocketException catch (e) {
     return '❌ ما كدرت أوصل للبوابة: ${shortErrorText(e.message)}';
   } catch (e) {
     return '❌ فشل فحص البوابة: ${shortErrorText(e)}';
-  } finally {
-    c.close(force: true);
   }
 }

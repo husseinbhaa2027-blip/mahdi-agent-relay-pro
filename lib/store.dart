@@ -62,6 +62,12 @@ class Channel {
       Channel(j['id'], j['name'], List<String>.from(j['members'] ?? []));
 }
 
+/// The live shared gateway. The app must know it out of the box: when
+/// publishing from the phone failed, tunnelUrl stayed empty and the app
+/// never pulled gateway messages at all (2026-12-21 bug).
+const defaultGatewayUrl =
+    'https://mahdi-agent-relay.mahdi-agent-relay.workers.dev';
+
 class Store extends ChangeNotifier {
   static const _ch = MethodChannel('mahdi/relay');
   List<Agent> agents = [];
@@ -83,7 +89,8 @@ class Store extends ChangeNotifier {
   bool arabic = true;
   bool serverOn = false;
   String serverUrl = '';
-  String tunnelUrl = '';
+  String tunnelUrl = defaultGatewayUrl;
+  String gatewaySession = '';
   String workspace = 'مساحة مهدي';
   List<Map<String,dynamic>> files = [];
 
@@ -162,6 +169,85 @@ class Store extends ChangeNotifier {
     } catch (_) {}
   }
 
+
+  /// Merge gateway /api/state into local lists. Gateway ids are prefixed
+  /// with gw- so re-syncing updates instead of duplicating. Returns counts.
+  ({int agents, int messages, int tasks}) mergeGatewayState(Map j) {
+    String idForName(String name) {
+      if (name == 'مهدي') return 'mahdi';
+      if (name == 'الكل') return 'ch-main';
+      for (final a in agents) {
+        if (a.name == name) return a.id;
+      }
+      return name;
+    }
+
+    var newAgents = 0;
+    for (final e in (j['agents'] as List? ?? [])) {
+      final g = Map<String, dynamic>.from(e as Map);
+      final name = (g['name'] ?? '').toString();
+      if (name.isEmpty) continue;
+      final existing = agents.where((a) => a.name == name).firstOrNull;
+      if (existing != null) {
+        existing.online = g['revoked'] != true && g['lastSeen'] != null;
+      } else {
+        agents.add(Agent('gw-${g['id']}', name, '', 'وكيل بالبوابة 🌐',
+            online: g['revoked'] != true && g['lastSeen'] != null,
+            avatar: agents.length % 6,
+            x: .2 + (agents.length % 3) * .3,
+            y: .25 + (agents.length ~/ 3 % 3) * .3));
+        newAgents++;
+      }
+    }
+
+    var newMessages = 0;
+    for (final e in (j['messages'] as List? ?? [])) {
+      final g = Map<String, dynamic>.from(e as Map);
+      final id = 'gw-${g['id']}';
+      final at = DateTime.tryParse((g['ts'] ?? '').toString())
+              ?.millisecondsSinceEpoch ??
+          DateTime.now().millisecondsSinceEpoch;
+      final existing = messages.where((m) => m.id == id).firstOrNull;
+      if (existing != null) {
+        existing.text = (g['text'] ?? '').toString();
+        existing.at = at;
+      } else {
+        messages.add(Msg(id, idForName((g['from'] ?? '').toString()),
+            idForName((g['to'] ?? '').toString()),
+            (g['text'] ?? '').toString(),
+            read: (g['from'] ?? '') == 'مهدي', at: at));
+        newMessages++;
+      }
+    }
+    messages.sort((a, b) => b.at.compareTo(a.at));
+
+    var newTasks = 0;
+    for (final e in (j['tasks'] as List? ?? [])) {
+      final g = Map<String, dynamic>.from(e as Map);
+      final id = 'gw-${g['id']}';
+      final detail = (g['detail'] ?? '').toString();
+      final title = (g['title'] ?? '').toString() +
+          (detail.isEmpty ? '' : '\n$detail') +
+          ((g['result'] ?? '').toString().isEmpty
+              ? ''
+              : '\nالنتيجة: ${g['result']}');
+      final existing = tasks.where((t) => t.id == id).firstOrNull;
+      if (existing != null) {
+        existing.title = title;
+        existing.status = (g['status'] ?? existing.status).toString();
+        existing.assignee = (g['to'] ?? existing.assignee).toString();
+      } else {
+        tasks.insert(
+            0,
+            TaskItem(id, title, (g['to'] ?? '').toString(),
+                status: (g['status'] ?? 'جديدة').toString()));
+        newTasks++;
+      }
+    }
+    log('مزامنة البوابة: $newMessages رسالة جديدة، $newTasks مهمة جديدة');
+    return (agents: newAgents, messages: newMessages, tasks: newTasks);
+  }
+
   Map<String, dynamic> exportJson() => {
         'agents': agents.map((e) => e.toJson()).toList(),
         'messages': messages.map((e) => e.toJson()).toList(),
@@ -169,7 +255,7 @@ class Store extends ChangeNotifier {
         'channels': channels.map((e) => e.toJson()).toList(),
         'audit': audit, 'skills': skills, 'guardrails': guardrails,
         'connectors': connectors,
-        'onboarded': onboarded, 'arabic': arabic, 'tunnelUrl': tunnelUrl, 'workspace': workspace, 'files': files,
+        'onboarded': onboarded, 'arabic': arabic, 'tunnelUrl': tunnelUrl, 'gatewaySession': gatewaySession, 'workspace': workspace, 'files': files,
       };
 
   void importJson(Map j) {
@@ -185,7 +271,10 @@ class Store extends ChangeNotifier {
     if (j['connectors'] != null) {
       connectors = {...connectors, ...Map<String, String>.from(j['connectors'])};
     }
-    tunnelUrl = j['tunnelUrl'] ?? '';
+    tunnelUrl = (j['tunnelUrl'] as String?)?.isNotEmpty == true
+        ? j['tunnelUrl']
+        : defaultGatewayUrl;
+    gatewaySession = j['gatewaySession'] ?? '';
     workspace = j['workspace'] ?? workspace;
     files = List<Map<String,dynamic>>.from(j['files'] ?? []);
     onboarded = j['onboarded'] ?? false;

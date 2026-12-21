@@ -459,6 +459,85 @@ class _LinesPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter old) => true;
 }
 
+
+/// Gateway pull card: owner-password login (once) + refresh. Without this
+/// the app only ever showed local data and gateway messages were invisible.
+class GatewaySyncCard extends StatefulWidget {
+  const GatewaySyncCard({super.key});
+  @override
+  State<GatewaySyncCard> createState() => _GatewaySyncCardState();
+}
+
+class _GatewaySyncCardState extends State<GatewaySyncCard> {
+  final pwCtl = TextEditingController();
+  bool busy = false;
+  String status = '';
+
+  @override
+  void initState() {
+    super.initState();
+    if (store.gatewaySession.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _run(() => syncTunnel(store)));
+    }
+  }
+
+  Future<void> _run(Future<String> Function() action) async {
+    if (busy) return;
+    setState(() { busy = true; status = 'دا أسحب من البوابة… انتظر مهدي'; });
+    final msg = await action();
+    if (!mounted) return;
+    setState(() { busy = false; status = msg; });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return bigCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('🌐 رسائل ومهام البوابة',
+            style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: gold)),
+        const SizedBox(height: 10),
+        if (store.gatewaySession.isEmpty) ...[
+          const Text('ادخل كلمة سر البوابة مرة وحدة، وبعدها الرسائل تنسحب وحدها. كلمة السر ما تنحفظ، بس جلسة الدخول.',
+              style: TextStyle(fontSize: 20, color: Colors.white)),
+          const SizedBox(height: 12),
+          TextField(
+            key: const ValueKey('gateway-password'),
+            controller: pwCtl,
+            obscureText: true,
+            style: const TextStyle(fontSize: 24, color: Colors.white),
+            decoration: const InputDecoration(hintText: 'كلمة سر البوابة'),
+          ),
+          const SizedBox(height: 12),
+          ElevatedButton.icon(
+            key: const ValueKey('gateway-login'),
+            icon: busy
+                ? const SizedBox(width: 30, height: 30, child: CircularProgressIndicator(color: Colors.black))
+                : const Icon(Icons.login, size: 32),
+            label: Text(busy ? 'دا يشتغل… انتظر' : 'ادخل واسحب الرسائل ✅'),
+            onPressed: busy ? null : () => _run(() => gatewayLoginAndSync(store, pwCtl.text)),
+          ),
+        ] else
+          ElevatedButton.icon(
+            key: const ValueKey('gateway-refresh'),
+            icon: busy
+                ? const SizedBox(width: 30, height: 30, child: CircularProgressIndicator(color: Colors.black))
+                : const Icon(Icons.refresh, size: 32),
+            label: Text(busy ? 'دا يشتغل… انتظر' : '🔄 حدّث من البوابة'),
+            onPressed: busy ? null : () => _run(() => syncTunnel(store)),
+          ),
+        if (status.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text(status,
+              style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                  color: status.startsWith('تمت') ? Colors.greenAccent : Colors.orangeAccent)),
+        ],
+      ]),
+    );
+  }
+}
+
 class MessagesScreen extends StatefulWidget {
   const MessagesScreen({super.key});
   @override
@@ -482,6 +561,9 @@ class _MessagesScreenState extends State<MessagesScreen> {
             child: Text('الرسائل 💬',
                 style: TextStyle(
                     fontSize: 32, fontWeight: FontWeight.bold, color: Colors.white))),
+        const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 20),
+            child: GatewaySyncCard()),
         Expanded(
           child: store.messages.isEmpty
               ? const Center(
@@ -554,6 +636,7 @@ class TasksScreen extends StatelessWidget {
             style: TextStyle(
                 fontSize: 32, fontWeight: FontWeight.bold, color: Colors.white)),
         const SizedBox(height: 16),
+        const GatewaySyncCard(),
         ElevatedButton.icon(
           icon: const Icon(Icons.add_task, size: 32),
           label: const Text('مهمة جديدة'),
@@ -883,6 +966,8 @@ class _ConnectorsPageState extends State<ConnectorsPage> {
             ),
           )),
       const SizedBox(height: 10),
+      const GatewaySyncCard(),
+      const SizedBox(height: 12),
       ElevatedButton.icon(
         key: const ValueKey('publish-gateway'),
         icon: busy

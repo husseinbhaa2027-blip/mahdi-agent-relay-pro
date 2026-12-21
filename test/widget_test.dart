@@ -25,6 +25,7 @@ void resetStore() {
   store.serverOn = true;
   store.serverUrl = 'http://127.0.0.1:4242';
   store.tunnelUrl = '';
+  store.gatewaySession = '';
 }
 
 Future<void> pumpApp(WidgetTester tester) async {
@@ -113,11 +114,17 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 4));
 
-    // Messages tab: chip, send, delete
+    // Messages tab: gateway card asks for password, empty login errors clearly
     await tapText(tester, 'الرسائل');
+    expect(find.byKey(const ValueKey('gateway-password')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('gateway-login')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('اكتب كلمة سر البوابة أولاً'), findsOneWidget);
+
+    // chip, send, delete
     await tester.tap(find.byType(ChoiceChip).last);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, 'سلام مهدي');
+    await tester.enterText(find.byType(TextField).last, 'سلام مهدي');
     await tapText(tester, 'ابعت');
     expect(store.messages.any((m) => m.text == 'سلام مهدي'), isTrue);
     final before = store.messages.length;
@@ -128,7 +135,7 @@ void main() {
     // Tasks tab: add, toggle, retry, cancel, delete
     await tapText(tester, 'المهام');
     await tapText(tester, 'مهمة جديدة');
-    await tester.enterText(find.byType(TextField).first, 'مهمة جديدة للاختبار');
+    await tester.enterText(find.byType(TextField).last, 'مهمة جديدة للاختبار');
     await tapText(tester, 'ضيف المهمة');
     expect(store.tasks.any((t) => t.title == 'مهمة جديدة للاختبار'), isTrue);
     expect(find.textContaining('مهمة جديدة للاختبار'), findsOneWidget);

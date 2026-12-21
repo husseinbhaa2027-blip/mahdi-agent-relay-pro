@@ -3,25 +3,47 @@ import 'dart:convert';
 import 'dart:io';
 import 'store.dart';
 
-Future<Map<String,dynamic>> _req(String method,String url,String token,[Object? body,String? ct]) async {
+/// Sends one Cloudflare API request.
+///
+/// The body MUST go out as UTF-8 bytes. `HttpClientRequest.write(String)`
+/// encodes with the charset from the Content-Type header, and when the
+/// header has no charset (e.g. `multipart/form-data; boundary=...`) Dart
+/// falls back to latin1 — which throws
+/// `Invalid argument (string): Contains invalid characters` on the Arabic
+/// text and emoji inside the worker script, before anything is sent.
+/// That was the publish failure Mahdi hit on 2026-12-21.
+Future<Map<String,dynamic>> cloudflareRequest(String method,String url,String token,[Object? body,String? ct]) async {
   final c=HttpClient();
   c.connectionTimeout=const Duration(seconds:15);
   try {
     final r=await c.openUrl(method,Uri.parse(url)).timeout(const Duration(seconds:20));
     r.headers.set('Authorization','Bearer $token');
-    if(body!=null){r.headers.contentType=ContentType.parse(ct??'application/json'); r.write(body is String?body:jsonEncode(body));}
+    if(body!=null){
+      r.headers.contentType=ContentType.parse(ct??'application/json');
+      final bytes=utf8.encode(body is String?body:jsonEncode(body));
+      r.contentLength=bytes.length;
+      r.add(bytes);
+    }
     final resp=await r.close().timeout(const Duration(seconds:30));
     final s=await utf8.decoder.bind(resp).join().timeout(const Duration(seconds:30));
     try{return Map<String,dynamic>.from(jsonDecode(s));}catch(_){return {'success':false,'raw':s,'status':resp.statusCode};}
   } finally { c.close(force:true); }
 }
 
+/// Short, safe error text for the UI. Never dump a whole request/response
+/// body on Mahdi's screen again — cap the length and flatten newlines.
+String shortErrorText(Object e){
+  var s='$e'.replaceAll(RegExp(r'\s+'),' ').trim();
+  if(s.length>220) s='${s.substring(0,220)}…';
+  return s;
+}
+
 String _errText(Map<String,dynamic> r){
   final e=r['errors'];
   if(e is List && e.isNotEmpty){
-    return e.map((x)=> x is Map ? (x['message']??x).toString() : x.toString()).join('، ');
+    return shortErrorText(e.map((x)=> x is Map ? (x['message']??x).toString() : x.toString()).join('، '));
   }
-  return (r['raw']??r['status']??'خطأ غير معروف').toString();
+  return shortErrorText(r['raw']??r['status']??'خطأ غير معروف');
 }
 
 const _worker = r'''
@@ -131,7 +153,7 @@ export class RelayDO {
     if (path === "/" || path === "/index.html")
       return new Response(HTML, { headers: { "content-type": "text/html;charset=utf-8" } });
     if (path === "/.well-known/mcp/server-card.json")
-      return json({ name: "وكلاء مهدي", version: "3.4.0", mcp: { endpoint: url.origin + "/mcp", transport: "streamable-http" }, description: "رسائل ومهام بين وكلاء مهدي. الدخول بتوكن وكيل." });
+      return json({ name: "وكلاء مهدي", version: "3.4.1", mcp: { endpoint: url.origin + "/mcp", transport: "streamable-http" }, description: "رسائل ومهام بين وكلاء مهدي. الدخول بتوكن وكيل." });
 
     const db = await this.db();
     let body = {};
@@ -263,7 +285,7 @@ export class RelayDO {
       const reply = (result) => json({ jsonrpc: "2.0", id: body.id ?? null, result });
       const textReply = (o) => reply({ content: [{ type: "text", text: typeof o === "string" ? o : JSON.stringify(o, null, 2) }] });
       if (body.method === "initialize")
-        return reply({ protocolVersion: body.params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "وكلاء مهدي", version: "3.4.0" }, instructions: "أنت وكيل عند مهدي. اقرأ رسائلك ومهامك، ونفّذ، وحدّث الحالة. لا تحجي إلا إذا مهدي كتب أو عندك مهمة." });
+        return reply({ protocolVersion: body.params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "وكلاء مهدي", version: "3.4.1" }, instructions: "أنت وكيل عند مهدي. اقرأ رسائلك ومهامك، ونفّذ، وحدّث الحالة. لا تحجي إلا إذا مهدي كتب أو عندك مهمة." });
       if (body.method === "ping") return reply({});
       if (String(body.method || "").startsWith("notifications/")) return new Response(null, { status: 202, headers: { "access-control-allow-origin": "*" } });
       if (body.method === "tools/list") return reply({ tools });
@@ -305,72 +327,115 @@ export default {
 
 ''';
 
-Future<String> publishCloudflare(Store store,{void Function(String)? onProgress}) async {
-  void progress(String m){ onProgress?.call(m); store.log(m); }
+/// Multipart body for uploading the gateway worker to Cloudflare.
+/// Kept separate (and public) so tests can prove the Arabic worker script
+/// survives the upload byte-for-byte.
+String buildWorkerUploadBody({required String boundary, required bool migration}) {
+  final metadata = jsonEncode({
+    'main_module': 'worker.js',
+    'compatibility_date': '2026-01-01',
+    'bindings': [
+      {'type': 'durable_object_namespace', 'name': 'RELAY', 'class_name': 'RelayDO'}
+    ],
+    if (migration)
+      'migrations': {'new_tag': 'v1', 'new_sqlite_classes': ['RelayDO']},
+  });
+  return '--$boundary\r\nContent-Disposition: form-data; name="metadata"\r\n'
+      'Content-Type: application/json\r\n\r\n$metadata\r\n'
+      '--$boundary\r\nContent-Disposition: form-data; name="worker.js"; filename="worker.js"\r\n'
+      'Content-Type: application/javascript+module\r\n\r\n$_worker\r\n'
+      '--$boundary--\r\n';
+}
+
+/// The embedded gateway worker script (same code the deployed gateway runs).
+String get gatewayWorkerScript => _worker;
+
+Future<String> publishCloudflare(Store store,
+    {void Function(String)? onProgress,
+    String apiBase = 'https://api.cloudflare.com/client/v4'}) async {
+  void progress(String m) { onProgress?.call(m); store.log(m); }
   try {
-    final token=(store.connectors['Cloudflare']??'').trim();
-    if(token.isEmpty) return '❌ حط توكن Cloudflare أولاً، وبعدها اضغط انشر';
+    final token = (store.connectors['Cloudflare'] ?? '').trim();
+    if (token.isEmpty) return '❌ حط توكن Cloudflare أولاً، وبعدها اضغط انشر';
     progress('دا أتحقق من التوكن…');
-    var r=await _req('GET','https://api.cloudflare.com/client/v4/user/tokens/verify',token);
-    if(r['success']!=true) return '❌ التوكن غير صحيح أو منتهي: ${_errText(r)}';
+    var r = await cloudflareRequest('GET', '$apiBase/user/tokens/verify', token);
+    if (r['success'] != true) return '❌ التوكن غير صحيح أو منتهي: ${_errText(r)}';
     progress('التوكن صحيح ✅ دا أجيب حسابك…');
-    r=await _req('GET','https://api.cloudflare.com/client/v4/accounts',token);
-    final accounts=r['result'] as List?;
-    if(accounts==null||accounts.isEmpty) return '❌ ما لكيت حساب Cloudflare بهذا التوكن. تأكد إنك مختار حسابك تحت Account policy: ${_errText(r)}';
-    final acct=accounts.first['id'];
+    r = await cloudflareRequest('GET', '$apiBase/accounts', token);
+    final accounts = r['result'] as List?;
+    if (accounts == null || accounts.isEmpty) {
+      return '❌ ما لكيت حساب Cloudflare بهذا التوكن. تأكد إنك مختار حسابك تحت Account policy: ${_errText(r)}';
+    }
+    final acct = accounts.first['id'];
     progress('لكيت الحساب ✅ دا أنشر البوابة المتكاملة…');
-    final boundary='----mahdi${DateTime.now().millisecondsSinceEpoch}';
-    String uploadBody(bool migration){
-      final metadata=jsonEncode({'main_module':'worker.js','compatibility_date':'2026-01-01',
-        'bindings':[{'type':'durable_object_namespace','name':'RELAY','class_name':'RelayDO'}],
-        if(migration) 'migrations':{'new_tag':'v1','new_sqlite_classes':['RelayDO']}});
-      return '--$boundary\r\nContent-Disposition: form-data; name="metadata"\r\nContent-Type: application/json\r\n\r\n$metadata\r\n--$boundary\r\nContent-Disposition: form-data; name="worker.js"; filename="worker.js"\r\nContent-Type: application/javascript+module\r\n\r\n$_worker\r\n--$boundary--\r\n';
-    }
-    r=await _req('PUT','https://api.cloudflare.com/client/v4/accounts/$acct/workers/scripts/mahdi-agent-relay',token,uploadBody(true),'multipart/form-data; boundary=$boundary');
-    if(r['success']!=true){
+    final boundary = '----mahdi${DateTime.now().millisecondsSinceEpoch}';
+    final scriptUrl = '$apiBase/accounts/$acct/workers/scripts/mahdi-agent-relay';
+    r = await cloudflareRequest('PUT', scriptUrl, token,
+        buildWorkerUploadBody(boundary: boundary, migration: true),
+        'multipart/form-data; boundary=$boundary');
+    if (r['success'] != true) {
       // البوابة منشورة قبل وقاعدة البيانات موجودة: أعد النشر بدون ترحيل
-      r=await _req('PUT','https://api.cloudflare.com/client/v4/accounts/$acct/workers/scripts/mahdi-agent-relay',token,uploadBody(false),'multipart/form-data; boundary=$boundary');
+      r = await cloudflareRequest('PUT', scriptUrl, token,
+          buildWorkerUploadBody(boundary: boundary, migration: false),
+          'multipart/form-data; boundary=$boundary');
     }
-    if(r['success']!=true) return '❌ فشل نشر البوابة. التوكن يحتاج صلاحية Workers Scripts Edit على حسابك: ${_errText(r)}';
+    if (r['success'] != true) {
+      return '❌ فشل نشر البوابة. التوكن يحتاج صلاحية Workers Scripts Edit على حسابك: ${_errText(r)}';
+    }
     progress('اننشرت البوابة ✅ دا أفعّل رابطها الثابت…');
-    final subResp=await _req('POST','https://api.cloudflare.com/client/v4/accounts/$acct/workers/scripts/mahdi-agent-relay/subdomain',token,{'enabled':true});
-    r=await _req('GET','https://api.cloudflare.com/client/v4/accounts/$acct/workers/subdomain',token);
-    final sub=r['result']?['subdomain'];
-    if(sub==null) return '⚠️ اننشرت البوابة بس ما لكيت النطاق الفرعي: ${_errText(r)} / ${_errText(subResp)}';
-    store.tunnelUrl='https://mahdi-agent-relay.$sub.workers.dev';
+    final subResp = await cloudflareRequest(
+        'POST', '$scriptUrl/subdomain', token, {'enabled': true});
+    r = await cloudflareRequest(
+        'GET', '$apiBase/accounts/$acct/workers/subdomain', token);
+    final sub = r['result']?['subdomain'];
+    if (sub == null) {
+      return '⚠️ اننشرت البوابة بس ما لكيت النطاق الفرعي: ${_errText(r)} / ${_errText(subResp)}';
+    }
+    store.tunnelUrl = 'https://mahdi-agent-relay.$sub.workers.dev';
     store.log('اننشرت بوابة Cloudflare: ${store.tunnelUrl}');
-    await store.save(); store.refresh();
+    await store.save();
+    store.refresh();
     progress('الرابط جاهز ✅ دا أزامن الوكلاء والمهام…');
-    final syncMsg=await syncTunnel(store);
+    final syncMsg = await syncTunnel(store);
     return 'اننشرت البوابة ✅\n${store.tunnelUrl}/mcp\n$syncMsg';
   } on TimeoutException {
     return '❌ انتهت مهلة الاتصال بـCloudflare. تأكد من الإنترنت واضغط انشر مرة ثانية';
-  } on SocketException catch(e) {
-    return '❌ ما كدرت أوصل لـCloudflare: ${e.message}. تأكد من الإنترنت';
-  } catch(e) {
-    return '❌ صار خطأ أثناء النشر: $e';
+  } on SocketException catch (e) {
+    return '❌ ما كدرت أوصل لـCloudflare: ${shortErrorText(e.message)}. تأكد من الإنترنت';
+  } catch (e) {
+    return '❌ صار خطأ أثناء النشر: ${shortErrorText(e)}';
   }
 }
 
 Future<String> syncTunnel(Store store) async {
-  if(store.tunnelUrl.isEmpty) return '❌ انشر البوابة أولاً، وبعدها زامن';
-  final c=HttpClient();
-  c.connectionTimeout=const Duration(seconds:15);
-  try{
-    final r=await c.getUrl(Uri.parse('${store.tunnelUrl}/api/status')).timeout(const Duration(seconds:20));
-    final resp=await r.close().timeout(const Duration(seconds:30));
-    final body=await utf8.decoder.bind(resp).join().timeout(const Duration(seconds:30));
-    if(resp.statusCode<200||resp.statusCode>=300) return '❌ البوابة ردت ${resp.statusCode}: $body';
-    final j=jsonDecode(body);
-    store.log('فحص البوابة: ${j['agents']} وكيل، كلمة السر ${j['setup']==true?'مثبتة':'بعد ما تثبتت'}');
-    await store.save(); store.refresh();
-    return j['setup']==true
+  if (store.tunnelUrl.isEmpty) return '❌ انشر البوابة أولاً، وبعدها زامن';
+  final c = HttpClient();
+  c.connectionTimeout = const Duration(seconds: 15);
+  try {
+    final r = await c
+        .getUrl(Uri.parse('${store.tunnelUrl}/api/status'))
+        .timeout(const Duration(seconds: 20));
+    final resp = await r.close().timeout(const Duration(seconds: 30));
+    final body =
+        await utf8.decoder.bind(resp).join().timeout(const Duration(seconds: 30));
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      return '❌ البوابة ردت ${resp.statusCode}: ${shortErrorText(body)}';
+    }
+    final j = jsonDecode(body);
+    store.log(
+        'فحص البوابة: ${j['agents']} وكيل، كلمة السر ${j['setup'] == true ? 'مثبتة' : 'بعد ما تثبتت'}');
+    await store.save();
+    store.refresh();
+    return j['setup'] == true
         ? 'البوابة شغالة ✅ ${j['agents']} وكيل مسجل'
         : 'البوابة شغالة ✅ افتح رابطها وثبّت كلمة سرك أول مرة';
   } on TimeoutException {
     return '❌ انتهت مهلة الاتصال بالبوابة. تأكد من الإنترنت وحاول مرة ثانية';
-  } on SocketException catch(e) {
-    return '❌ ما كدرت أوصل للبوابة: ${e.message}';
-  } catch(e){ return '❌ فشل فحص البوابة: $e'; }
-  finally { c.close(force:true); }
+  } on SocketException catch (e) {
+    return '❌ ما كدرت أوصل للبوابة: ${shortErrorText(e.message)}';
+  } catch (e) {
+    return '❌ فشل فحص البوابة: ${shortErrorText(e)}';
+  } finally {
+    c.close(force: true);
+  }
 }

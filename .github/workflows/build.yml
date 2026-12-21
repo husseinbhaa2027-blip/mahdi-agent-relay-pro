@@ -22,15 +22,16 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           flutter pub get
-          flutter build apk --release --no-tree-shake-icons
+          flutter build apk --release --target-platform android-arm64 --split-per-abi --obfuscate --split-debug-info=build/debug-info
       - uses: actions/upload-artifact@v4
         with:
           name: mahdi-agent-relay-pro-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
       - name: Publish fixed update release
         if: github.ref == 'refs/heads/main'
         env: {GH_TOKEN: "${{ github.token }}"}
         run: |
-          cp build/app/outputs/flutter-apk/app-release.apk Mahdi-Agent-Relay-Pro.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk Mahdi-Agent-Relay-Pro.apk
+          ls -lh Mahdi-Agent-Relay-Pro.apk
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest Mahdi-Agent-Relay-Pro.apk --title "Mahdi Agent Relay Pro" --notes "Latest signed update"

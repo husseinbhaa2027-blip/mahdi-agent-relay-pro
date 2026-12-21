@@ -111,7 +111,7 @@ class _OnboardingState extends State<Onboarding> {
     return Scaffold(
       body: Stack(children: [
         Positioned.fill(
-            child: Image.asset('assets/images/hero_network.png', fit: BoxFit.cover)),
+            child: Image.asset('assets/images/hero_network.webp', fit: BoxFit.cover)),
         Container(color: bg.withValues(alpha: .72)),
         SafeArea(
           child: Padding(
@@ -233,7 +233,7 @@ class Dashboard extends StatelessWidget {
         ClipRRect(
           borderRadius: BorderRadius.circular(28),
           child: Stack(children: [
-            Image.asset('assets/images/hero_network.png',
+            Image.asset('assets/images/hero_network.webp',
                 height: 210, width: double.infinity, fit: BoxFit.cover),
             Container(
                 height: 210,

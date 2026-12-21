@@ -63,7 +63,7 @@ Future<void> _handle(Store store, HttpRequest req, String base) async {
   if (path == '/.well-known/agent.json') {
     return _json(req, {
       'name': 'وكلاء مهدي', 'description': 'مركز وكلاء مهدي', 'url': base,
-      'version': '3.2.0',
+      'version': '3.3.0',
       'capabilities': {'streaming': false, 'pushNotifications': true},
       'skills': store.skills.map((s) => {'id': s, 'name': s}).toList(),
     });
@@ -76,7 +76,7 @@ Future<void> _handle(Store store, HttpRequest req, String base) async {
     if (method == 'initialize') {
       result = {
         'protocolVersion': '2025-06-18',
-        'serverInfo': {'name': 'وكلاء مهدي — Mahdi Agent Relay', 'version': '3.2.0'},
+        'serverInfo': {'name': 'وكلاء مهدي — Mahdi Agent Relay', 'version': '3.3.0'},
         'capabilities': {'tools': {}}
       };
     } else if (method == 'tools/list') {

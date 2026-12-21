@@ -27,6 +27,18 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Mahdi's phone is arm64; shipping x86_64/armeabi tripled the download.
+        ndk { abiFilters += listOf("arm64-v8a") }
+    }
+
+    packaging {
+        jniLibs {
+            // Compress native libs inside the APK (was stored uncompressed: 17MB raw).
+            useLegacyPackaging = false
+        }
+        resources {
+            excludes += setOf("/META-INF/{AL2.0,LGPL2.1}")
+        }
     }
 
     signingConfigs {
@@ -44,8 +56,8 @@ android {
         release {
             signingConfig = if (System.getenv("KEYSTORE_PATH") != null)
                 signingConfigs.getByName("release") else signingConfigs.getByName("debug")
-            isMinifyEnabled = false
-            isShrinkResources = false
+            isMinifyEnabled = true
+            isShrinkResources = true
         }
     }
 }
